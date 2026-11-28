@@ -151,20 +151,17 @@ for (let r = 0; r < 12; r++) {
 /**
  * 1拍ごとに和音を選ぶ。
  * chroma：フレームごとの12音の強さ（歌の音は弱めておく）／ bassPc(t)：その時刻のベースの音（なければ -1）
- * offset：最初の拍の位置（秒）、または「k 拍目は何秒か」を返す関数（拍を追いかけたとき）
- * 戻り値：[{ chord, start（拍）, beats }]（start は最初の拍を 0 とした拍）
+ * 戻り値：[{ chord, start（拍）, beats }]（start は offset を 0 とした拍）
  */
 export function chordsByBeat(chroma, energy, frames, hopT, offset, beat, bassPcAt, chromaS = null) {
-  const bt = typeof offset === 'function' ? offset : (k) => offset + k * beat;
-  let nBeats = 0;
-  while (bt(nBeats + 1) <= frames * hopT + 1e-9) nBeats++;
+  const nBeats = Math.floor((frames * hopT - offset) / beat);
   if (nBeats < 1) return [];
   const medE = pct(energy, 0.5);
   const NT = TEMPLATES.length, NONE = NT;
   const emis = [];
   for (let k = 0; k < nBeats; k++) {
-    const fa = Math.max(0, Math.round(bt(k) / hopT));
-    const fb = Math.min(frames, Math.round(bt(k + 1) / hopT));
+    const fa = Math.max(0, Math.round((offset + k * beat) / hopT));
+    const fb = Math.min(frames, Math.round((offset + (k + 1) * beat) / hopT));
     const c = new Float64Array(12);
     let e = 0;
     for (let f = fa; f < fb; f++) { e += energy[f]; for (let i = 0; i < 12; i++) c[i] += chroma[f * 12 + i]; }
@@ -183,7 +180,7 @@ export function chordsByBeat(chroma, energy, frames, hopT, offset, beat, bassPcA
     let norm = 0;
     for (let i = 0; i < 12; i++) { c[i] = Math.max(0, c[i] - mean); norm += c[i] * c[i]; }
     norm = Math.sqrt(norm) || 1;
-    const bp = bassPcAt(bt(k + 0.25));
+    const bp = bassPcAt(offset + (k + 0.25) * beat);
     for (let j = 0; j < NT; j++) {
       const tp = TEMPLATES[j];
       let s = 0;
@@ -263,35 +260,26 @@ export function classifyDrums(flux, E, spread, hopT, spreadC = null) {
   const peakNear = (arr, i) => Math.max(arr[i], arr[Math.min(n - 1, i + 1)], arr[Math.min(n - 1, i + 2)]);
   // バスドラ：低い音が急に出て、すぐ消える（長く続くのはベース）
   const kickF = new Set();
-  const kc = [];
   for (const { i, s } of pickPeaks(flux.low, Math.round(0.08 / hopT), 0.3)) {
     const top = peakNear(E.low, i);
     if (top <= 0) continue;
     // 長く続く低い音はふつうベース。ただし、曲の中でとびきり強い低い音の立ち上がり（上位の強さ）は、
     // 長く響いてもバスドラ（電子音の「ドゥーン」と響くバスドラ）
-    // （ただし一番低い音が主のときだけ。スネアの胴の音やベースは 150〜300Hz も同じくらい強いので、ここでは外す）
-    const lb = flux.low[i] / (flux.body[i] + 1e-9);
-    const strong = s >= 0.9 && lb >= 1.6;
+    const strong = s >= 0.9;
     if (after(E.low, i, 0.13) > top * 0.3 && !strong) continue;
     if (flux.low[i] < flux.mid[i] * 0.8) continue;
-    kc.push({ i, s, lb });
-  }
-  // スネアらしさ：胴の音（150〜300Hz）がはっきり強く、ザッという音（1〜4kHz）が広く出て、ハイハットより長く続く
-  const snareLike = (i) => {
-    const body = Math.max(flux.body[i], flux.body[Math.min(n - 1, i + 1)], flux.body[Math.max(0, i - 1)]);
-    if (body <= 0.6 * pickRef(flux.body) || spread[i] < 0.35) return false;
-    const top = peakNear(E.mid, i);
-    return after(E.mid, i, 0.07) >= top * 0.15;
-  };
-  for (const c of kc) {
-    out.push({ i: c.i, p: 36, s: c.s, w: flux.low[c.i] / pickRef(flux.low), lb: c.lb });
-    kickF.add(c.i);
+    out.push({ i, p: 36, s });
+    kickF.add(i);
   }
   // スネア：「胴」の音（150〜300Hz）と、ザッという音（1〜4kHz）が同時に出る（バスドラと同時のものは除く）
   for (const { i, s } of pickPeaks(flux.mid, Math.round(0.08 / hopT), 0.3)) {
     if ([...kickF].some((k) => Math.abs(k - i) <= 2)) continue;
-    // 胴の音がはっきり強いこと（ピアノの低い音とハイハットが重なっただけのものを外す）、ザッという音がハイハットより長く続く
-    if (!snareLike(i)) continue;
+    const body = Math.max(flux.body[i], flux.body[Math.min(n - 1, i + 1)], flux.body[Math.max(0, i - 1)]);
+    // 胴の音がはっきり強いこと（ピアノの低い音とハイハットが重なっただけのものを外す）
+    if (body <= 0.6 * pickRef(flux.body) || spread[i] < 0.35) continue;
+    // ザッという音がハイハットより長く続く
+    const top = peakNear(E.mid, i);
+    if (after(E.mid, i, 0.07) < top * 0.15) continue;
     out.push({ i, p: 38, s });
   }
   // クラップ：胴の音がないザッという音。真ん中の音だけで見る（左右に広がったシンセに邪魔されない）。
