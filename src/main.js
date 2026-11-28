@@ -99,16 +99,14 @@ async function importAudioBuffer(buf, title, source, isVideo = false) {
   // 楽器の聴き分け用に、音のコピーを残しておく（解析にはそのまま渡してしまうので）。長い曲は最初の8分まで
   const maxN = 8 * 60 * sampleRate;
   const keepL = samples.slice(0, maxN), keepR = right ? right.slice(0, maxN) : null;
-  const legacy = $('#legacy-analysis').checked;
   const s = await analyzeAudio(samples, sampleRate, {
-    title, source, right, legacy,
+    title, source, right,
     onProgress: (p, msg) => showStatus(msg, 0.05 + p * 0.85),
   });
   showStatus('楽器の種類を聴き分けています…（初めてのときは準備に少しかかります）', 0.9);
   await hearInstruments(s, keepL, keepR, sampleRate, { onProgress: (p) => showStatus('楽器の種類を聴き分けています…', 0.9 + p * 0.1) });
-  if (legacy) s.title += '（前の聴き取り方）';
   setSong(s);
-  showStatus(legacy ? '前の聴き取り方で変換できました！ 下の「聴く」で再生してみてください。' : '変換できました！ 下の「聴く」で再生してみてください。', 1);
+  showStatus('変換できました！ 下の「聴く」で再生してみてください。', 1);
 }
 
 $('#audio-file').addEventListener('change', (e) => {
